@@ -1,5 +1,7 @@
 const {Webhook, MessageBuilder} = require('discord-webhook-node');
 const axios = require('axios');
+const axiosCookieJarSupport = require('axios-cookiejar-support').default;
+const tough = require('tough-cookie');
 const cheerio = require('cheerio');
 const redis = require('redis');
 const client = redis.createClient({
@@ -83,13 +85,36 @@ async function R_hotDeal() {
 
 async function Q_hotDeal() {
     try {
-        const html = await axios.get('https://quasarzone.com/bbs/qb_saleinfo', {
+        axiosCookieJarSupport(axios);
+
+        const quasarCookieJar = new tough.CookieJar();
+        const quasarClient = axios.create({
             timeout: 3000,
-            headers: { // 웹사이트에서 봇으로 인식하여 차단하는 경우를 방지하기 위해 브라우저에서 요청하는 것처럼 헤더를 설정
+            jar: quasarCookieJar,
+            withCredentials: true,
+            headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36',
                 'Referer': 'https://quasarzone.com/',
                 'Accept-Language': 'ko-KR,ko;q=0.9'
             }
+        });
+
+        const warmupResponse = await quasarClient.get('https://quasarzone.com/');
+        console.log('From Q_hotDeal warmup:', {
+            status: warmupResponse.status,
+            setCookie: warmupResponse.headers['set-cookie'] || null,
+            contentType: warmupResponse.headers['content-type'] || null,
+            cookie: quasarCookieJar.getCookieStringSync('https://quasarzone.com/') || null,
+            bodyPrefix: String(warmupResponse.data).slice(0, 300)
+        });
+
+        const html = await quasarClient.get('https://quasarzone.com/bbs/qb_saleinfo');
+        console.log('From Q_hotDeal response:', {
+            status: html.status,
+            setCookie: html.headers['set-cookie'] || null,
+            contentType: html.headers['content-type'] || null,
+            cookie: quasarCookieJar.getCookieStringSync('https://quasarzone.com/') || null,
+            bodyPrefix: String(html.data).slice(0, 300)
         });
         const $ = cheerio.load(html.data);
         const crawlingResult = {};
@@ -160,5 +185,5 @@ async function Q_hotDeal() {
 
 module.exports = async function () {
     await R_hotDeal();
-    // await Q_hotDeal();
+    await Q_hotDeal();
 };
