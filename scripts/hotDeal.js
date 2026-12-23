@@ -168,8 +168,26 @@ async function Q_hotDeal() {
             console.log('Successfully qHotDealData Setup!');
         }
     } catch (err) {
-        console.error('From Q_hotDeal:', err.response?.status || err.message, err.message);
-        if (err.message.indexOf("timeout") !== 0) {
+        const responseBody = err.response?.data == null ? null : String(err.response.data).slice(0, 500);
+        const isTimeout = err.code === 'ECONNABORTED'
+            || err.code === 'ETIMEDOUT'
+            || /timeout/i.test(err.message || '');
+
+        console.error('From Q_hotDeal:', {
+            name: err.name,
+            message: err.message,
+            code: err.code,
+            method: err.config?.method?.toUpperCase(),
+            url: err.config?.url,
+            timeout: err.config?.timeout,
+            status: err.response?.status,
+            statusText: err.response?.statusText,
+            responseHeaders: err.response?.headers,
+            responseBody,
+            stack: err.stack
+        });
+
+        if (!isTimeout) {
             const embed = new MessageBuilder()
                 .setTitle('핫딜 알림에 문제가 발생하였습니다.')
                 .setAuthor(
