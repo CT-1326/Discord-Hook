@@ -19,7 +19,8 @@ client.on('error', err => console.error('Redis Client Error', err));
 
 async function R_hotDeal() {
     try {
-        const html = await axios.get('https://bbs.ruliweb.com/market/board/1020', {timeout: 3000}); // 핫딜 페이지 스크래핑 연결 타임을 제한하여 무한 연결 상태 방지
+        /* 핫딜 페이지 스크래핑 연결 타임을 제한하여 무한 연결 상태 방지 */
+        const html = await axios.get('https://bbs.ruliweb.com/market/board/1020', {timeout: 3000});
         const $ = cheerio.load(html.data);
         const crawlingResult = {};
         /* 해당 페이지 게시물의 class 명칭을 확인해 업로드 순서의 유저 게시물만 필터링 */
@@ -36,6 +37,13 @@ async function R_hotDeal() {
                 crawlingResult[postID] = postTitle;
             }
         }
+
+        /* 유효한 핫딜 게시물이 없으면 Redis 갱신을 하지 않고 구조 변경 여부 확인 */
+        if (Object.keys(crawlingResult).length === 0) {
+            throw new Error('No Ruliweb hot deal posts found');
+        }
+        console.log(`Successfully fetched Ruliweb hot deals: ${Object.keys(crawlingResult).length}`);
+
         const hotDealData = await client.sMembers('hotDealData');
         /* 해당 컬렉션 존재 시 저장되지 않은 스크래핑 값을 신규 게시물로 판별해 메시지 전송 및 업데이트 */
         if (hotDealData.length != 0) {
@@ -61,15 +69,32 @@ async function R_hotDeal() {
                 }
                 await client.del('hotDealData');
                 await client.sAdd('hotDealData', Object.keys(crawlingResult));
-                console.log('Successfully hotDealData Update!');
+                console.log(`Successfully hotDealData Update! new=${FilterNewData.length}, total=${Object.keys(crawlingResult).length}`);
+            } else {
+                /* 신규 게시물이 없으면 Redis 값을 변경하지 않고 건너뜀 */
+                console.log('No new Ruliweb hot deals found.');
             }
         } else { /* 컬렉션이 존재하지 않을 경우 스크래핑 값 전체 저장 */
             await client.sAdd('hotDealData', Object.keys(crawlingResult));
-            console.log('Successfully hotDealData Setup!');
+            console.log(`Successfully hotDealData Setup! total=${Object.keys(crawlingResult).length}`);
         }
     } catch (err) {
-        console.error('From R_hotDeal:', err.response?.status || err.message, err.message);
-        if (err.message.indexOf("timeout") !== 0) {
+        const isTimeout = err.code === 'ECONNABORTED'
+            || err.code === 'ETIMEDOUT'
+            || /timeout/i.test(err.message || '');
+
+        /* 기존 상태와 응답 정보를 함께 기록하여 원인 확인 가능하도록 처리 */
+        console.error('From R_hotDeal:', {
+            name: err.name,
+            message: err.message,
+            code: err.code,
+            status: err.response?.status,
+            statusText: err.response?.statusText,
+            url: err.config?.url,
+            timeout: err.config?.timeout,
+            stack: err.stack
+        });
+        if (!isTimeout) {
             const embed = new MessageBuilder()
                 .setTitle('핫딜 알림에 문제가 발생하였습니다.')
                 .setAuthor(
@@ -78,7 +103,7 @@ async function R_hotDeal() {
                 )
                 .setColor('#FF0000')
                 .setTimestamp();
-            hook.send(embed);
+            await hook.send(embed);
         }
     }
 }
@@ -145,6 +170,12 @@ async function Q_hotDeal() {
             });
         }
 
+        /* 유효한 핫딜 게시물이 없으면 Redis 갱신을 하지 않고 구조 변경 여부 확인 */
+        if (Object.keys(crawlingResult).length === 0) {
+            throw new Error('No Quasarzone hot deal posts found');
+        }
+        console.log(`Successfully fetched Quasarzone hot deals: ${Object.keys(crawlingResult).length}`);
+
         const qHotDealData = await client.sMembers('qHotDealData');
         if (qHotDealData.length != 0) {
             const FilterNewData = Object.keys(crawlingResult).filter(item => !qHotDealData.includes(item));
@@ -161,11 +192,14 @@ async function Q_hotDeal() {
                 }
                 await client.del('qHotDealData');
                 await client.sAdd('qHotDealData', Object.keys(crawlingResult));
-                console.log('Successfully qHotDealData Update!');
+                console.log(`Successfully qHotDealData Update! new=${FilterNewData.length}, total=${Object.keys(crawlingResult).length}`);
+            } else {
+                /* 신규 게시물이 없으면 Redis 값을 변경하지 않고 건너뜀 */
+                console.log('No new Quasarzone hot deals found.');
             }
         } else {
             await client.sAdd('qHotDealData', Object.keys(crawlingResult));
-            console.log('Successfully qHotDealData Setup!');
+            console.log(`Successfully qHotDealData Setup! total=${Object.keys(crawlingResult).length}`);
         }
     } catch (err) {
         const responseBody = err.response?.data == null ? null : String(err.response.data).slice(0, 500);
@@ -196,7 +230,7 @@ async function Q_hotDeal() {
                 )
                 .setColor('#FF0000')
                 .setTimestamp();
-            hook.send(embed);
+            await hook.send(embed);
         }
     }
 }
